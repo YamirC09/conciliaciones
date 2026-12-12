@@ -120,6 +120,8 @@ class Ventana:
         self.actualizaciones = queue.Queue()
         self.ejecutable = None
         self.publicada = None
+        self.actualizando = False
+        raiz.protocol("WM_DELETE_WINDOW", self.cerrar)
 
         raiz.title(f"Conciliación bancaria {__version__}")
         raiz.minsize(560, 0)
@@ -279,8 +281,10 @@ class Ventana:
             self.publicada = valor
             self.ofrecer_actualizacion()
         elif tipo == "listo":
+            self.actualizando = False
             self.reiniciar()
         elif tipo == "error":
+            self.actualizando = False
             self.avisar_error_de_actualizacion(valor)
 
     def ofrecer_actualizacion(self):
@@ -299,7 +303,10 @@ class Ventana:
             return
         self.boton_conciliar.state(["disabled"])
         self.estado.config(text="Descargando la versión nueva… no cierres el programa.")
-        threading.Thread(target=self.descargar_actualizacion, daemon=True).start()
+        self.actualizando = True
+        # Sin daemon: si el programa se cierra igual, Python espera a que este
+        # hilo termine, así el reemplazo nunca queda a medias.
+        threading.Thread(target=self.descargar_actualizacion).start()
         self.raiz.after(ESPERA_MS, self.revisar_actualizacion)
 
     def descargar_actualizacion(self):
@@ -309,6 +316,19 @@ class Ventana:
             self.actualizaciones.put(("listo", None))
         except Exception as error:  # Cualquier falla deja el programa como estaba.
             self.actualizaciones.put(("error", error))
+
+    def cerrar(self):
+        """Cierra la ventana, salvo en medio de una actualización."""
+        from tkinter import messagebox
+
+        if self.actualizando:
+            messagebox.showinfo(
+                "Actualizando",
+                "Espera unos segundos: se está instalando la versión nueva y el "
+                "programa se abrirá de nuevo solo.",
+            )
+            return
+        self.raiz.destroy()
 
     def reiniciar(self):
         """Abre la versión nueva y cierra esta."""

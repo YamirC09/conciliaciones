@@ -264,3 +264,45 @@ def test_carpeta_donde_no_se_puede_escribir_da_un_error_propio(tmp_path):
 
     with pytest.raises(ErrorDeActualizacion):
         actualizar(publicada(), sin_permiso, abrir_url)
+
+
+# --- Fallas poco comunes (encontradas en la revisión) ---
+
+
+def github_que_corta_la_respuesta(peticion, timeout):
+    import http.client
+
+    raise http.client.IncompleteRead(b"a medias")
+
+
+def test_respuesta_cortada_no_rompe_la_busqueda(ejecutable):
+    assert buscar_actualizacion("0.3.0", github_que_corta_la_respuesta) is None
+    with pytest.raises(ErrorDeActualizacion):
+        actualizar(publicada(), ejecutable, github_que_corta_la_respuesta)
+    assert ejecutable.read_text() == "viejo"
+
+
+@pytest.mark.parametrize("respuesta", [b"[]", b'{"tag_name": null}', b"no es json"])
+def test_respuesta_rara_de_github_no_rompe_la_busqueda(respuesta):
+    assert buscar_actualizacion("0.3.0", github_falso({URL_ULTIMA_VERSION: respuesta})) is None
+
+
+def test_antivirus_que_bloquea_el_archivo_nuevo_da_un_error_propio(ejecutable, monkeypatch):
+    """Si el cambio de nombre falla y tampoco se puede borrar el `.new.exe`."""
+    import conciliacion.actualizacion as modulo
+
+    datos_zip = zip_con("Conciliacion.exe", "nuevo")
+    abrir_url = github_falso({URL_ZIP: datos_zip, URL_HUELLA: huella_de(datos_zip)})
+
+    def reemplazo_bloqueado(actual, nuevo):
+        raise PermissionError("bloqueado por el antivirus")
+
+    def borrado_bloqueado(self, missing_ok=False):
+        raise PermissionError("bloqueado por el antivirus")
+
+    monkeypatch.setattr(modulo, "reemplazar_ejecutable", reemplazo_bloqueado)
+    monkeypatch.setattr(Path, "unlink", borrado_bloqueado)
+
+    with pytest.raises(ErrorDeActualizacion):
+        actualizar(publicada(), ejecutable, abrir_url)
+    assert ejecutable.read_text() == "viejo"

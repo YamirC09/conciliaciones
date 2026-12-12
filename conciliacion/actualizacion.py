@@ -19,6 +19,7 @@ falsa en lugar de conectarse a internet.
 """
 
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -88,7 +89,8 @@ def descargar_bytes(url, abrir_url, segundos):
     try:
         with abrir_url(peticion, timeout=segundos) as respuesta:
             return respuesta.read()
-    except OSError as error:
+    except (OSError, http.client.HTTPException) as error:
+        # HTTPException incluye una respuesta cortada a la mitad (IncompleteRead).
         raise ErrorDeActualizacion(f"No se pudo conectar con GitHub: {error}") from error
 
 
@@ -97,7 +99,7 @@ def consultar_ultima_version(abrir_url=urllib.request.urlopen):
     datos = descargar_bytes(URL_ULTIMA_VERSION, abrir_url, SEGUNDOS_DE_ESPERA)
     try:
         return leer_version_publicada(json.loads(datos))
-    except (ValueError, KeyError, TypeError) as error:
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise ErrorDeActualizacion("GitHub respondió algo inesperado.") from error
 
 
@@ -177,7 +179,10 @@ def actualizar(publicada, ejecutable, abrir_url=urllib.request.urlopen):
         extraer_ejecutable(datos_zip, nuevo)
         reemplazar_ejecutable(ejecutable, nuevo)
     except OSError as error:
-        nuevo.unlink(missing_ok=True)
+        try:
+            nuevo.unlink(missing_ok=True)
+        except OSError:
+            pass  # Por ejemplo, el antivirus lo bloquea; se borra en la próxima apertura.
         raise ErrorDeActualizacion(f"No se pudo reemplazar el programa: {error}") from error
 
 
@@ -205,12 +210,16 @@ def se_puede_reemplazar(plataforma=None):
 
 
 def buscar_actualizacion(version_actual, abrir_url=urllib.request.urlopen):
-    """Devuelve la versión publicada si es más nueva; si no, o sin conexión, None."""
+    """Devuelve la versión publicada si es más nueva; si no, o ante cualquier falla, None.
+
+    Buscar una actualización nunca debe impedir que ella trabaje, así que
+    cualquier error cuenta como "no hay versión nueva".
+    """
     try:
         publicada = consultar_ultima_version(abrir_url)
-    except ErrorDeActualizacion:
+        return publicada if hay_version_nueva(version_actual, publicada.version) else None
+    except Exception:
         return None
-    return publicada if hay_version_nueva(version_actual, publicada.version) else None
 
 
 def pregunta_de_actualizacion(publicada, plataforma=None):
