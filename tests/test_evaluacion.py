@@ -80,3 +80,16 @@ def test_recorte_conserva_solo_los_primeros_dias():
     movimientos = [movimiento(n, f"CC-1-{n}", fecha=FECHA + timedelta(days=n)) for n in range(5)]
     assert [m.fila for m in recortar_movimientos(movimientos, 3)] == [0, 1, 2]
     assert recortar_movimientos([], 3) == []
+
+
+def test_fila_de_ella_con_dos_comprobantes_coincide_en_cualquier_orden():
+    millon = 100_000_000  # En centavos, lejos de la tolerancia de $1.000.
+    de_juan = [
+        MovimientoContable(numero, comprobante, "1", FECHA, "", "JUAN PEREZ", "", "", 0, monto)
+        for numero, comprobante, monto in [(5, "CC-1-1", millon), (6, "CC-1-2", 2 * millon)]
+    ]
+    evaluacion = evaluar(
+        [MovimientoExtracto(2, FECHA, "PAGO", "JUAN PEREZ", "CC-1-2 CC-1-1", 0, 3 * millon)],
+        de_juan,
+    )
+    assert evaluacion.total(COINCIDE, Estado.SEGURA) == 1

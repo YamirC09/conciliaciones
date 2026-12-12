@@ -3,10 +3,13 @@
 Es un Excel nuevo, aparte de la copia del extracto. Tiene una hoja por tema:
 
 - Resumen: conteos de la ejecución.
-- Para revisar: cada fila azul o naranja con todos sus candidatos; el
-  recomendado es el que quedó escrito en la copia y va del mismo color.
-- Pendientes extracto: filas sin comprobante y por qué.
-- Movimientos sin pareja: movimientos contables que no se usaron.
+- Para revisar: cada fila azul o naranja con todos sus candidatos; los
+  recomendados son los que quedaron escritos en la copia (varios, si la fila
+  es la suma de varios movimientos) y van del mismo color.
+- Pendientes extracto: filas sin comprobante y por qué. Si varias filas
+  suman un movimiento de más de una forma, muestra cada combinación posible.
+- Movimientos sin pareja: movimientos contables que no se usaron. Un `AJTF`
+  sin pareja lo indica en "Observación".
 - Filas no leídas: filas que parecían movimientos pero no se pudieron leer.
 
 Este archivo contiene datos reales, porque es para ella. Se guarda fuera del
@@ -17,7 +20,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from conciliacion.cruce import Estado, lado_y_monto
+from conciliacion.cruce import Estado, Motivo, lado_y_monto
 from conciliacion.escritura import COLOR_DUDOSA, COLOR_REPETIDA
 
 FORMATO_MONTO = "#,##0.00"
@@ -58,6 +61,7 @@ ENCABEZADOS_PENDIENTES = [
     "Detalle",
     "Motivo",
     "Filas de movimientos candidatas",
+    "Combinaciones posibles",
 ]
 ENCABEZADOS_SIN_PAREJA = [
     "Fila movimientos",
@@ -69,6 +73,7 @@ ENCABEZADOS_SIN_PAREJA = [
     "Tercero",
     "Descripción",
     "Detalle",
+    "Observación",
 ]
 ENCABEZADOS_NO_LEIDAS = ["Archivo", "Fila", "Motivo"]
 
@@ -104,10 +109,11 @@ def texto_de_motivos(propuesta):
 def filas_de_dudosas(resultado):
     """Arma una fila por cada candidato de cada fila azul o naranja.
 
-    El recomendado va primero, porque es el comprobante que quedó escrito.
+    Los recomendados van primero, porque son los comprobantes que quedaron
+    escritos.
     """
     asignado_a = {
-        p.movimiento.fila: p.fila.fila for p in resultado.propuestas if p.movimiento
+        m.fila: p.fila.fila for p in resultado.propuestas for m in p.movimientos_usados
     }
     filas = []
     for propuesta in resultado.propuestas:
@@ -117,8 +123,9 @@ def filas_de_dudosas(resultado):
         fila = propuesta.fila
         lado, monto = lado_y_pesos(fila)
         nombre_lado = lado_y_monto(fila)[0]
-        otros = [m for m in propuesta.candidatos if m.fila != propuesta.movimiento.fila]
-        for orden, movimiento in enumerate([propuesta.movimiento, *otros]):
+        recomendados = propuesta.movimientos_usados
+        otros = [m for m in propuesta.candidatos if m not in recomendados]
+        for movimiento in [*recomendados, *otros]:
             monto_movimiento = a_pesos(getattr(movimiento, nombre_lado))
             usado_en = asignado_a.get(movimiento.fila)
             filas.append(
@@ -130,7 +137,7 @@ def filas_de_dudosas(resultado):
                     monto,
                     fila.concepto,
                     fila.detalle,
-                    "Recomendado (escrito)" if orden == 0 else "Alternativa",
+                    "Recomendado (escrito)" if movimiento in recomendados else "Alternativa",
                     movimiento.fila,
                     movimiento.comprobante,
                     movimiento.secuencia,
@@ -144,6 +151,24 @@ def filas_de_dudosas(resultado):
                 ]
             )
     return filas
+
+
+def texto_de_combinaciones(propuesta):
+    """Describe las sumas posibles de una fila.
+
+    Por ejemplo, "filas 4 + 5 = movimiento 3" si varias filas suman un
+    movimiento, o "fila 4 = movimientos 7 + 8" si varios movimientos suman una
+    fila.
+    """
+
+    def lista(nombre, numeros):
+        plural = "s" if len(numeros) > 1 else ""
+        return f"{nombre}{plural} {' + '.join(map(str, numeros))}"
+
+    return "; ".join(
+        f"{lista('fila', filas)} = {lista('movimiento', [m.fila for m in movimientos])}"
+        for filas, movimientos in propuesta.combinaciones
+    )
 
 
 def filas_de_pendientes(resultado):
@@ -165,6 +190,7 @@ def filas_de_pendientes(resultado):
                 fila.detalle,
                 texto_de_motivos(propuesta),
                 candidatas or None,
+                texto_de_combinaciones(propuesta) or None,
             ]
         )
     return filas
@@ -172,6 +198,7 @@ def filas_de_pendientes(resultado):
 
 def filas_sin_pareja(resultado):
     """Arma una fila por cada movimiento contable que no se usó."""
+    ajtf_sin_pareja = {m.fila for m in resultado.ajtf_sin_pareja}
     filas = []
     for movimiento in resultado.movimientos_sin_pareja:
         lado, monto = lado_de_movimiento(movimiento)
@@ -186,6 +213,9 @@ def filas_sin_pareja(resultado):
                 movimiento.tercero,
                 movimiento.descripcion,
                 movimiento.detalle,
+                Motivo.POSIBLE_ANULACION.value
+                if movimiento.fila in ajtf_sin_pareja
+                else None,
             ]
         )
     return filas

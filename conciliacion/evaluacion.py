@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from pathlib import Path
 
-from conciliacion.cruce import Estado, cruzar
+from conciliacion.cruce import Estado, comprobantes_escritos, cruzar
 from conciliacion.lectura import ArchivoInvalido, leer_extracto, leer_movimientos
 
 DIAS_PARCIALES = (3, 7, 15)
@@ -62,17 +62,23 @@ class Evaluacion:
 
 
 def clasificar(propuesta, documento, disponibles, usados_por_ella):
-    """Compara una propuesta con lo que ella escribió en esa fila."""
+    """Compara una propuesta con lo que ella escribió en esa fila.
+
+    Si ella escribió varios comprobantes, coincide si son los mismos, en
+    cualquier orden.
+    """
     movimiento = propuesta.movimiento
+    de_ella = set(comprobantes_escritos(documento))
+    propuestos = {m.comprobante for m in propuesta.movimientos_usados}
     if not documento:
         return INVENTADA_EN_VACIA if movimiento else PENDIENTE_CORRECTA
-    if documento not in disponibles:
+    if not de_ella <= disponibles:
         return INVENTADA_SIN_MOVIMIENTO if movimiento else PENDIENTE_CORRECTA
     if movimiento is None:
         return SIN_PROPUESTA
-    if movimiento.comprobante == documento:
+    if propuestos == de_ella:
         return COINCIDE
-    if movimiento.comprobante in usados_por_ella:
+    if propuestos & usados_por_ella:
         return INTERCAMBIO
     return OTRO
 
@@ -80,7 +86,11 @@ def clasificar(propuesta, documento, disponibles, usados_por_ella):
 def evaluar(filas_extracto, movimientos):
     """Cruza sin los comprobantes de ella y compara con lo que escribió."""
     referencia = {fila.fila: fila.documento for fila in filas_extracto}
-    usados_por_ella = {documento for documento in referencia.values() if documento}
+    usados_por_ella = {
+        comprobante
+        for documento in referencia.values()
+        for comprobante in comprobantes_escritos(documento)
+    }
     disponibles = {movimiento.comprobante for movimiento in movimientos}
     ocultas = [replace(fila, documento="") for fila in filas_extracto]
 

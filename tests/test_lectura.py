@@ -16,6 +16,7 @@ from conciliacion.lectura import (
     a_texto,
     fecha_de_extracto,
     fecha_de_movimientos,
+    imprimir_resumen,
     leer_extracto,
     leer_movimientos,
 )
@@ -267,3 +268,34 @@ def test_movimientos_sin_encabezados_es_archivo_invalido(tmp_path):
     ruta = crear_libro(tmp_path / "otro.xlsx", [["A", "B"], [1, 2]])
     with pytest.raises(ArchivoInvalido):
         leer_movimientos(ruta)
+
+
+@pytest.mark.parametrize(
+    ("comprobante", "anulado"),
+    [("TRANS01*", True), ("TRANS01", False), ("TRANS*01", False)],
+)
+def test_movimiento_anulado_si_el_comprobante_termina_en_asterisco(tmp_path, comprobante, anulado):
+    ruta = crear_libro(
+        tmp_path / "movimientos.xlsx",
+        [ENCABEZADOS_MOVIMIENTOS, fila_movimiento(comprobante=comprobante)],
+    )
+    movimiento = leer_movimientos(ruta).movimientos[0]
+    assert movimiento.anulado is anulado
+    assert movimiento.comprobante == comprobante  # Se conserva tal cual.
+
+
+def test_resumen_de_lectura_cuenta_los_anulados(tmp_path, capsys):
+    ruta_extracto = crear_libro(
+        tmp_path / "extracto.xlsx", [ENCABEZADOS_EXTRACTO, [20261015, "PAGO", "", "", None, 10]]
+    )
+    ruta_movimientos = crear_libro(
+        tmp_path / "movimientos.xlsx",
+        [
+            ENCABEZADOS_MOVIMIENTOS,
+            fila_movimiento(comprobante="TRANS01*"),
+            fila_movimiento(comprobante="TRANS02*"),
+            fila_movimiento(comprobante="TRANS03"),
+        ],
+    )
+    imprimir_resumen(leer_extracto(ruta_extracto), leer_movimientos(ruta_movimientos))
+    assert "Anulados (terminan en *): 2" in capsys.readouterr().out

@@ -24,8 +24,9 @@ ENCABEZADOS_MOVIMIENTOS = [
     "Crédito",
 ]
 AMARILLO = "FFFFFF00"
-AZUL = "FF9BC2E6"
+AZUL = "FF00B0F0"
 NARANJA = "FFFFC000"
+ROJO = "FFFF0000"
 
 
 def crear_archivos(carpeta):
@@ -223,3 +224,175 @@ def test_extracto_ya_conciliado_no_repite_el_sufijo(tmp_path):
     resumen = conciliar(de_ayer, ruta_movimientos, tmp_path / "hoy")
     assert resumen.copia.name == "extracto inventado_conciliado.xlsx"
     assert resumen.revision.name == "extracto inventado_revision.xlsx"
+
+
+def test_anulados_se_pintan_de_rojo_y_no_se_usan(tmp_path):
+    """C4: un comprobante que termina en "*" está anulado.
+
+    - Movimiento 2: anulado, con el mismo monto y fecha que la fila del banco.
+    - Movimiento 3: el mismo comprobante sin "*": se propone, pero en naranja.
+    - Movimiento 4: otro anulado sin pareja: no va a "Movimientos sin pareja".
+    """
+    extracto = Workbook()
+    hoja = extracto.active
+    hoja.append(ENCABEZADOS_EXTRACTO)
+    hoja.append([20261001, "PAGO", "CLIENTE UNO", None, None, 100, "=E2-F2"])
+    movimientos = Workbook()
+    hoja = movimientos.active
+    hoja.append(ENCABEZADOS_MOVIMIENTOS)
+    hoja.append(["TRANS01*", 1, "01-10-2026", 1, "CLIENTE UNO", "PAGO", "", None, 100])
+    hoja.append(["TRANS01", 1, "01-10-2026", 1, "CLIENTE UNO", "PAGO", "", None, 100])
+    hoja.append(["TRANS02*", 1, "05-10-2026", 2, "OTRO", "PAGO", "", None, 700])
+    ruta_extracto = tmp_path / "extracto.xlsx"
+    ruta_movimientos = tmp_path / "movimientos.xlsx"
+    extracto.save(ruta_extracto)
+    movimientos.save(ruta_movimientos)
+
+    resumen = conciliar(ruta_extracto, ruta_movimientos, tmp_path / "salida")
+
+    assert (resumen.seguras, resumen.dudosas, resumen.sin_pareja) == (0, 1, 0)
+    copia = load_workbook(resumen.copia).worksheets[0]
+    assert copia["D2"].value == "TRANS01"
+    assert copia["D2"].fill.fgColor.rgb == NARANJA
+
+    copia_movimientos = load_workbook(resumen.copia_movimientos).worksheets[0]
+    colores = {2: ROJO, 3: NARANJA, 4: ROJO}
+    for fila, color in colores.items():
+        for columna in "ABCDEFGHI":
+            assert copia_movimientos[f"{columna}{fila}"].fill.fgColor.rgb == color
+
+    revision = load_workbook(resumen.revision)
+    por_revisar = list(revision["Para revisar"].iter_rows(min_row=2, values_only=True))
+    assert [fila[9] for fila in por_revisar] == ["TRANS01"]  # El anulado no es candidato.
+    assert por_revisar[0][16] == "comprobante anulado en otra fila"
+    assert list(revision["Movimientos sin pareja"].iter_rows(min_row=2, values_only=True)) == []
+
+
+def test_anulaciones_con_ajtf_en_rojo_y_ajtf_sin_pareja_en_naranja(tmp_path):
+    """C6: el AJTF y su original van en rojo; un AJTF sin pareja, en naranja.
+
+    - Movimientos 2 y 3: pareja de anulación (fechas distintas): rojos.
+    - Movimiento 4: AJTF sin pareja: naranja y en "Movimientos sin pareja".
+    """
+    extracto = Workbook()
+    hoja = extracto.active
+    hoja.append(ENCABEZADOS_EXTRACTO)
+    hoja.append([20261005, "PAGO", "JUAN PEREZ", None, None, 100, "=E2-F2"])
+    movimientos = Workbook()
+    hoja = movimientos.active
+    hoja.append(ENCABEZADOS_MOVIMIENTOS)
+    hoja.append(["AJTF01", 1, "20-10-2026", 1, "JUAN PEREZ", "AJUSTE", "", 100, None])
+    hoja.append(["TRANS01", 1, "05-10-2026", 1, "JUAN PEREZ", "PAGO", "", None, 100])
+    hoja.append(["AJTF02", 1, "07-10-2026", 2, "OTRA PERSONA", "AJUSTE", "", 300, None])
+    ruta_extracto = tmp_path / "extracto.xlsx"
+    ruta_movimientos = tmp_path / "movimientos.xlsx"
+    extracto.save(ruta_extracto)
+    movimientos.save(ruta_movimientos)
+
+    resumen = conciliar(ruta_extracto, ruta_movimientos, tmp_path / "salida")
+
+    assert (resumen.seguras, resumen.pendientes, resumen.sin_pareja) == (0, 1, 1)
+    copia_movimientos = load_workbook(resumen.copia_movimientos).worksheets[0]
+    for fila, color in {2: ROJO, 3: ROJO, 4: NARANJA}.items():
+        for columna in "ABCDEFGHI":
+            assert copia_movimientos[f"{columna}{fila}"].fill.fgColor.rgb == color
+
+    sin_pareja = list(load_workbook(resumen.revision)["Movimientos sin pareja"].values)
+    assert sin_pareja[0][-1] == "Observación"
+    assert [(fila[1], fila[-1]) for fila in sin_pareja[1:]] == [("AJTF02", "posible anulación sin pareja")]
+
+
+def test_consignaciones_que_suman_un_movimiento(tmp_path):
+    """C3: varias filas del banco que suman un movimiento.
+
+    - Filas 2 y 3 (día 13): suman exacto el movimiento 2: mismo comprobante
+      en las dos, en naranja.
+    - Filas 4 a 7 (día 14): 100 + 200 y 150 + 150 mil suman el movimiento 3:
+      no se propone nada y la revisión muestra las dos combinaciones.
+    """
+    extracto = Workbook()
+    hoja = extracto.active
+    hoja.append(ENCABEZADOS_EXTRACTO)
+    for fecha, monto in [(13, 100_000), (13, 200_000), (14, 100_000), (14, 200_000), (14, 150_000), (14, 150_000)]:
+        hoja.append([20261000 + fecha, "CONSIGNACION CORRESPONSAL", None, None, None, monto])
+    movimientos = Workbook()
+    hoja = movimientos.active
+    hoja.append(ENCABEZADOS_MOVIMIENTOS)
+    hoja.append(["EGRES01", 1, "10-10-2026", 1, "EMPRESA UNO", "PAGO", "", None, 300_000])
+    hoja.append(["EGRES02", 1, "14-10-2026", 2, "EMPRESA DOS", "PAGO", "", None, 300_000])
+    ruta_extracto = tmp_path / "extracto.xlsx"
+    ruta_movimientos = tmp_path / "movimientos.xlsx"
+    extracto.save(ruta_extracto)
+    movimientos.save(ruta_movimientos)
+
+    resumen = conciliar(ruta_extracto, ruta_movimientos, tmp_path / "salida")
+
+    assert (resumen.dudosas, resumen.pendientes, resumen.sin_pareja) == (2, 4, 1)
+    copia = load_workbook(resumen.copia).worksheets[0]
+    assert copia["D2"].value == copia["D3"].value == "EGRES01"
+    assert copia["A2"].fill.fgColor.rgb == copia["A3"].fill.fgColor.rgb == NARANJA
+    assert copia_movimientos_color(resumen, 2) == NARANJA
+
+    revision = load_workbook(resumen.revision)
+    por_revisar = list(revision["Para revisar"].iter_rows(min_row=2, values_only=True))
+    assert [(fila[0], fila[9], fila[17]) for fila in por_revisar] == [(2, "EGRES01", "3"), (3, "EGRES01", "2")]
+    assert por_revisar[0][16] == "el movimiento es la suma de varias filas del extracto"
+
+    pendientes = list(revision["Pendientes extracto"].values)
+    assert pendientes[0][-1] == "Combinaciones posibles"
+    combinaciones = {fila[0]: fila[-1] for fila in pendientes[1:]}
+    assert combinaciones[4] == combinaciones[5] == "filas 4 + 5 = movimiento 3"
+    assert combinaciones[6] == combinaciones[7] == "filas 6 + 7 = movimiento 3"
+
+
+def copia_movimientos_color(resumen, fila):
+    """Color de relleno de la columna A de una fila de la copia de movimientos."""
+    return load_workbook(resumen.copia_movimientos).worksheets[0][f"A{fila}"].fill.fgColor.rgb
+
+
+def test_varios_movimientos_del_tercero_que_suman_una_fila(tmp_path):
+    """C2: varios movimientos del mismo tercero que el banco suma en una fila.
+
+    - Fila 2: los dos movimientos de Juan del día suman exacto: amarillo, con
+      los dos comprobantes separados por un espacio.
+    - Fila 3: dos parejas de movimientos de Ana suman la fila: queda pendiente
+      y la revisión muestra las dos opciones.
+    - Fila 4: ella ya escribió dos comprobantes: sus movimientos no se usan.
+    """
+    extracto = Workbook()
+    hoja = extracto.active
+    hoja.append(ENCABEZADOS_EXTRACTO)
+    hoja.append([20261005, "PAGO A PROVEEDOR", "JUAN PEREZ", None, 300_000, None])
+    hoja.append([20261006, "PAGO A PROVEEDOR", "ANA RUIZ", None, 300_000, None])
+    hoja.append([20261007, "PAGO A PROVEEDOR", "LUIS DIAZ", "TRANS09 EGRES09", 300_000, None])
+    movimientos = Workbook()
+    hoja = movimientos.active
+    hoja.append(ENCABEZADOS_MOVIMIENTOS)
+    for datos in [
+        ["TRANS01", 1, "05-10-2026", 1, "JUAN PEREZ", "PAGO", "", 100_000, None],
+        ["EGRES01", 1, "05-10-2026", 1, "JUAN PEREZ", "PAGO", "", 200_000, None],
+        ["TRANS02", 1, "06-10-2026", 2, "ANA RUIZ", "PAGO", "", 100_000, None],
+        ["TRANS03", 1, "06-10-2026", 2, "ANA RUIZ", "PAGO", "", 200_000, None],
+        ["TRANS04", 1, "06-10-2026", 2, "ANA RUIZ", "PAGO", "", 150_000, None],
+        ["TRANS05", 1, "06-10-2026", 2, "ANA RUIZ", "PAGO", "", 150_000, None],
+        ["TRANS09", 1, "07-10-2026", 3, "LUIS DIAZ", "PAGO", "", 100_000, None],
+        ["EGRES09", 1, "07-10-2026", 3, "LUIS DIAZ", "PAGO", "", 200_000, None],
+    ]:
+        hoja.append(datos)
+    ruta_extracto = tmp_path / "extracto.xlsx"
+    ruta_movimientos = tmp_path / "movimientos.xlsx"
+    extracto.save(ruta_extracto)
+    movimientos.save(ruta_movimientos)
+
+    resumen = conciliar(ruta_extracto, ruta_movimientos, tmp_path / "salida")
+
+    assert (resumen.ya_conciliadas, resumen.seguras, resumen.pendientes, resumen.sin_pareja) == (1, 1, 1, 4)
+    copia = load_workbook(resumen.copia).worksheets[0]
+    assert copia["D2"].value == "TRANS01 EGRES01"
+    assert copia["A2"].fill.fgColor.rgb == AMARILLO
+    assert copia["D3"].value is None
+    assert copia_movimientos_color(resumen, 2) == copia_movimientos_color(resumen, 3) == AMARILLO
+
+    pendientes = list(load_workbook(resumen.revision)["Pendientes extracto"].values)
+    assert pendientes[1][0] == 3
+    assert pendientes[1][-1] == "fila 3 = movimientos 4 + 5; fila 3 = movimientos 6 + 7"

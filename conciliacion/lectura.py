@@ -46,6 +46,8 @@ COLUMNAS_MOVIMIENTOS = {
 # Solo se muestran en el archivo de revisión; si faltan, quedan vacías.
 OPCIONALES_MOVIMIENTOS = frozenset({"secuencia", "detalle"})
 CONCEPTO_SALDO_INICIAL = "SALDO"
+# Un comprobante que termina en este carácter está anulado y no sirve para conciliar.
+MARCA_ANULADO = "*"
 FILAS_MAXIMAS_ENCABEZADO = 20
 PATRON_FECHA_MOVIMIENTOS = re.compile(r"(\d{2})-(\d{2})-(\d{4})")
 PATRON_FECHA_EXTRACTO = re.compile(r"(\d{4})(\d{2})(\d{2})")
@@ -87,6 +89,11 @@ class MovimientoContable:
     detalle: str
     debito: int
     credito: int
+
+    @property
+    def anulado(self):
+        """Indica si el comprobante está anulado: su último carácter es `*`."""
+        return self.comprobante.endswith(MARCA_ANULADO)
 
 
 @dataclass
@@ -396,6 +403,7 @@ def imprimir_resumen(extracto, contable):
     print(f"  Con débito: {sum(1 for m in movimientos if m.debito)}; con crédito: {sum(1 for m in movimientos if m.credito)}")
     comprobantes = {m.comprobante for m in movimientos}
     claves = {(m.comprobante, m.secuencia) for m in movimientos}
+    print(f"  Anulados (terminan en {MARCA_ANULADO}): {sum(1 for m in movimientos if m.anulado)}")
     print(f"  Comprobantes distintos: {len(comprobantes)}; claves comprobante + secuencia: {len(claves)}")
     if movimientos:
         print(f"  Fechas: del {min(m.fecha for m in movimientos)} al {max(m.fecha for m in movimientos)}")
@@ -404,7 +412,9 @@ def imprimir_resumen(extracto, contable):
     if conciliados:
         print("\n== Relación entre ambos")
         documentos = Counter(fila.documento for fila in conciliados)
-        encontrados = sum(1 for fila in conciliados if fila.documento in comprobantes)
+        encontrados = sum(
+            1 for fila in conciliados if set(fila.documento.split()) <= comprobantes
+        )
         print(f"  DOC CONCILIADO que existen en Comprobante: {encontrados} de {len(conciliados)}")
         print(f"  Comprobantes usados: una vez {sum(1 for n in documentos.values() if n == 1)}; más de una vez {sum(1 for n in documentos.values() if n > 1)}")
 

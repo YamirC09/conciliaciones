@@ -20,7 +20,8 @@ from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
 COLOR_SEGURA = "FFFF00"
 COLOR_DUDOSA = "FFC000"
-COLOR_REPETIDA = "9BC2E6"  # Azul claro: el texto negro se sigue leyendo.
+COLOR_REPETIDA = "00B0F0"  # El mismo azul que ella usa en sus archivos.
+COLOR_ANULADO = "FF0000"  # Rojo, como ella marca los comprobantes anulados.
 
 
 @dataclass(frozen=True)

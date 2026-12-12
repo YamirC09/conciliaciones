@@ -9,7 +9,9 @@ Crea tres archivos en la carpeta de salida:
   escritos. Amarillo: seguro. Azul: el comprobante está en otra fila con
   otro tercero. Naranja: dudoso, hay que revisarlo.
 - `<movimientos>_conciliado.xlsx`: copia de movimientos; cada movimiento
-  usado se pinta del mismo color que su fila del extracto.
+  usado se pinta del mismo color que su fila del extracto. Los anulados
+  (comprobante terminado en `*`, o documento `AJTF` con su pareja) van en
+  rojo, y un `AJTF` sin pareja, en naranja.
 - `<extracto>_revision.xlsx`: azules y naranjas con sus candidatos, y pendientes.
 
 Los archivos originales nunca se modifican. Si alguno de los archivos de
@@ -26,6 +28,7 @@ from pathlib import Path
 
 from conciliacion.cruce import Estado, cruzar
 from conciliacion.escritura import (
+    COLOR_ANULADO,
     COLOR_DUDOSA,
     COLOR_REPETIDA,
     COLOR_SEGURA,
@@ -133,7 +136,7 @@ def marcas_de(resultado):
     """Relaciona cada fila del extracto con el comprobante y el color que se escriben."""
     return {
         propuesta.fila.fila: Marca(
-            propuesta.movimiento.comprobante, COLORES[propuesta.estado]
+            propuesta.comprobante_escrito, COLORES[propuesta.estado]
         )
         for propuesta in resultado.propuestas
         if propuesta.movimiento is not None
@@ -143,13 +146,19 @@ def marcas_de(resultado):
 def marcas_de_movimientos(resultado):
     """Relaciona cada movimiento usado con el color de su fila del extracto.
 
-    En la copia de movimientos solo se pinta; no se escribe texto.
+    Los anulados van en rojo y los `AJTF` sin pareja, en naranja. En la copia
+    de movimientos solo se pinta; no se escribe texto.
     """
-    return {
-        propuesta.movimiento.fila: Marca("", COLORES[propuesta.estado])
+    marcas = {
+        movimiento.fila: Marca("", COLORES[propuesta.estado])
         for propuesta in resultado.propuestas
-        if propuesta.movimiento is not None
+        for movimiento in propuesta.movimientos_usados
     }
+    for movimiento in resultado.anulados:
+        marcas[movimiento.fila] = Marca("", COLOR_ANULADO)
+    for movimiento in resultado.ajtf_sin_pareja:
+        marcas[movimiento.fila] = Marca("", COLOR_DUDOSA)
+    return marcas
 
 
 def columnas_de_movimientos(columnas):
