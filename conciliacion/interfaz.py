@@ -34,6 +34,7 @@ CARPETA_RESULTADOS = "Conciliaciones"
 FORMATO_CARPETA = "%Y-%m-%d %H-%M-%S"
 TIPOS_EXCEL = [("Archivos de Excel", "*.xlsx"), ("Todos los archivos", "*.*")]
 ESPERA_MS = 200
+CARPETA_RECURSOS = "recursos"
 
 
 def carpeta_de_salida(ruta_extracto, ahora=None):
@@ -96,6 +97,40 @@ def lineas_de_resumen(resumen):
     ]
 
 
+def ruta_de_recurso(nombre, sistema=sys):
+    """Ruta de un archivo de `recursos`, como el logo.
+
+    Dentro del ejecutable, PyInstaller descomprime los archivos en una carpeta
+    temporal que indica `sys._MEIPASS`. Al correr con Python, están en la raíz
+    del proyecto.
+    """
+    base = getattr(sistema, "_MEIPASS", None) or Path(__file__).resolve().parent.parent
+    return Path(base) / CARPETA_RECURSOS / nombre
+
+
+def poner_icono(ventana, plataforma=None, cargar_imagen=None):
+    """Pone el logo en la ventana en lugar de la pluma de Tkinter.
+
+    En Windows se usa el `.ico`, que trae cada tamaño dibujado aparte; en los
+    demás sistemas, el PNG. Si algo falla, la ventana sigue con el ícono de
+    siempre: un logo nunca debe impedir conciliar.
+    """
+    plataforma = plataforma or sys.platform
+    try:
+        if plataforma.startswith("win"):
+            ventana.iconbitmap(default=str(ruta_de_recurso("logo.ico")))
+        else:
+            if cargar_imagen is None:
+                import tkinter as tk
+
+                cargar_imagen = lambda ruta: tk.PhotoImage(file=str(ruta))  # noqa: E731
+            # Se guarda en la ventana: si Python borra la imagen, el ícono desaparece.
+            ventana.logo = cargar_imagen(ruta_de_recurso("logo.png"))
+            ventana.iconphoto(True, ventana.logo)
+    except Exception:
+        pass
+
+
 def abrir_carpeta(carpeta):
     """Abre la carpeta en el explorador de archivos del sistema."""
     if sys.platform.startswith("win"):
@@ -124,6 +159,7 @@ class Ventana:
         raiz.protocol("WM_DELETE_WINDOW", self.cerrar)
 
         raiz.title(f"Conciliación bancaria {__version__}")
+        poner_icono(raiz)
         raiz.minsize(560, 0)
         marco = ttk.Frame(raiz, padding=16)
         marco.grid(sticky="nsew")

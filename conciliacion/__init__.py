@@ -2,4 +2,4 @@
 
 # Se sube con cada versión que se le entrega a ella, igual que la etiqueta de
 # Git (por ejemplo, la etiqueta v0.2.0 corresponde a "0.2.0").
-__version__ = "0.3.0"
+__version__ = "0.3.1"

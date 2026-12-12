@@ -76,3 +76,7 @@ Puede que la versión nueva muestre otra vez la advertencia de Windows de la pri
 La actualización solo consulta la página de versiones del programa. Nunca envía tus archivos ni sus datos.
 
 **En Mac** te avisa que hay una versión nueva y abre la página para descargarla. Descárgala igual que la primera vez y reemplaza el programa anterior.
+
+## Créditos
+
+El logo del programa es el ícono [Fund de Flaticon](https://www.flaticon.com/free-icon/fund_1351514), usado con la licencia gratuita de Flaticon, que pide dar crédito a su autor.

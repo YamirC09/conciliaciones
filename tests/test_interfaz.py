@@ -9,6 +9,9 @@ debe mostrar su texto interno, porque podría tener rutas o datos.
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from conciliacion.__main__ import Resumen, SalidaExistente
 from conciliacion.escritura import COLOR_DUDOSA, COLOR_REPETIDA, COLOR_SEGURA
@@ -16,6 +19,8 @@ from conciliacion.interfaz import (
     carpeta_de_salida,
     lineas_de_resumen,
     mensaje_de_error,
+    poner_icono,
+    ruta_de_recurso,
     validar_seleccion,
 )
 from conciliacion.lectura import ArchivoInvalido
@@ -80,3 +85,53 @@ def test_resumen_usa_los_colores_de_la_copia():
     cantidades = {texto: cantidad for texto, cantidad, _ in lineas_de_resumen(resumen)}
     assert cantidades["Seguras"] == 2
     assert cantidades["Ya estaban conciliadas (no se tocaron)"] == 1
+
+
+# --- Logo ---
+
+
+@pytest.mark.parametrize("nombre", ["logo.png", "logo.ico", "logo.icns"])
+def test_el_logo_esta_en_el_proyecto(nombre):
+    """Al correr con Python, el logo se busca en la carpeta `recursos`."""
+    assert ruta_de_recurso(nombre).is_file()
+
+
+def test_en_el_ejecutable_el_logo_se_busca_donde_pyinstaller_lo_descomprime(tmp_path):
+    exe = SimpleNamespace(_MEIPASS=str(tmp_path))
+    assert ruta_de_recurso("logo.png", exe) == tmp_path / "recursos" / "logo.png"
+
+
+class VentanaFalsa:
+    """Guarda qué ícono se pidió, o falla como Tkinter si el archivo no sirve."""
+
+    def __init__(self, falla=False):
+        self.falla = falla
+        self.pedidos = []
+
+    def iconbitmap(self, default):
+        if self.falla:
+            raise RuntimeError("archivo dañado")
+        self.pedidos.append(("ico", Path(default).name))
+
+    def iconphoto(self, por_defecto, imagen):
+        if self.falla:
+            raise RuntimeError("archivo dañado")
+        self.pedidos.append(("png", imagen))
+
+
+def test_en_windows_usa_el_ico_con_todos_sus_tamanos():
+    ventana = VentanaFalsa()
+    poner_icono(ventana, "win32", cargar_imagen=lambda ruta: ruta.name)
+    assert ventana.pedidos == [("ico", "logo.ico")]
+
+
+def test_en_mac_y_linux_usa_el_png():
+    ventana = VentanaFalsa()
+    poner_icono(ventana, "darwin", cargar_imagen=lambda ruta: ruta.name)
+    assert ventana.pedidos == [("png", "logo.png")]
+
+
+def test_si_el_logo_falla_la_ventana_abre_igual():
+    """Un ícono nunca debe impedir que ella concilie."""
+    poner_icono(VentanaFalsa(falla=True), "win32", cargar_imagen=lambda ruta: ruta.name)
+    poner_icono(VentanaFalsa(falla=True), "darwin", cargar_imagen=lambda ruta: ruta.name)

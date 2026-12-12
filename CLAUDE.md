@@ -148,8 +148,10 @@ Ejecutable: `.github/workflows/ejecutable.yml` genera en GitHub los de Windows y
 
 ```bash
 .venv/bin/python -m pip install -r requirements-ejecutable.txt
-.venv/bin/python -m PyInstaller --noconfirm --onefile --windowed --name Conciliacion abrir_conciliacion.py
+.venv/bin/python -m PyInstaller --noconfirm --onefile --windowed --name Conciliacion --icon recursos/logo.ico --add-data "recursos:recursos" abrir_conciliacion.py
 ```
+
+El logo está en `recursos/`: `logo.png` (512×512, para la ventana fuera de Windows; es el ícono [Fund de Flaticon](https://www.flaticon.com/free-icon/fund_1351514), con licencia gratuita que exige atribución, que está en la sección Créditos de `docs/instrucciones-de-uso.md`) y, generados a partir de él, `logo.ico` (Windows, de 16 a 256) y `logo.icns` (Mac). Si cambia el logo, hay que regenerar los dos.
 
 Guarda las copias con datos reales fuera del repositorio. Durante el desarrollo se usa `~/Escritorio/conciliacion-salida/`.
 
