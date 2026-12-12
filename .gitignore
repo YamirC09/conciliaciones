@@ -18,3 +18,8 @@ dist/
 
 # Variables de entorno
 .env
+
+# Material privado o local: nunca entra al repositorio
+correcciones/
+odd/
+.atl/
