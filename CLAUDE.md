@@ -44,19 +44,27 @@ El usuario pidió avanzar sin esperar más respuestas. Estas decisiones salen de
 | Tema | Decisión | Por qué |
 |---|---|---|
 | Archivos originales | Nunca se modifican; siempre se genera una copia | Un error no debe dañar su trabajo contable |
-| Ejecución | Local, sin servicios externos ni APIs de IA | Son datos financieros de una empresa y de terceros |
+| Ejecución | Local, sin servicios externos ni APIs de IA. Única excepción: el ejecutable consulta en GitHub la última versión publicada de este repositorio y la descarga. Esa consulta no lleva ningún dato de los archivos | Son datos financieros de una empresa y de terceros |
+| Actualización | Al abrir el ejecutable, busca en segundo plano (máximo 5 segundos) una versión nueva y pregunta antes de actualizar. En Windows descarga el zip, comprueba su huella SHA-256 y reemplaza el `.exe` cambiando nombres (`.old.exe`, que se borra en la siguiente apertura). Si algo falla, el programa queda igual y ofrece la página de descarga. En Mac solo avisa | Lo pidió el usuario: que ella no dependa de que le pasen el descargable. Ella usa Windows |
 | Sentido del cruce | `DB` con `Débito` y `CR` con `Crédito` | Es lo que ocurre en octubre |
 | Comisiones, IVA, impuestos e intereses | Quedan sin comprobante | Casi todas las filas sin conciliar son de estos conceptos |
 | Coincidencia | Mismo lado siempre, misma fecha y monto con hasta $1.000 de diferencia; lo demás va a pendientes | Lo definió el usuario. Reemplaza la tolerancia de $1 y los 3 días del análisis inicial |
+| Fecha distinta | Si una fila no tiene candidatos en su fecha, se buscan entre los movimientos libres los de 1 a 3 días calendario antes (nunca después), con monto exacto. Segura si es el único posible y alguna palabra del tercero aparece en el banco; si no, naranja | Lo pidió ella: el sistema registra primero y el banco refleja después. El banco corta los nombres: en octubre, 228 de 377 parejas de ella tienen parecido menor a 0,5, así que basta una palabra |
 | Diferencia de monto | Se elige el de monto más cercano y queda seguro aunque tenga diferencia; una coincidencia exacta nunca pierde su movimiento | Lo definió el usuario: es el que más coincide en lado, fecha y monto. En octubre, 9 de 9 únicos con diferencia coincidían |
-| Empate de monto y fecha | Si los empatados son del mismo tercero, segura. Si son de terceros distintos, decide el nombre aproximado (abreviado, cortado o con letras distintas) y la fila va en azul (`9BC2E6`). Si el nombre no distingue, naranja | Lo definió el usuario. En octubre el nombre nunca eligió mal |
+| Empate de monto y fecha | Si los empatados son del mismo tercero, segura. Si son de terceros distintos, decide el nombre aproximado (abreviado, cortado o con letras distintas) y queda segura. Si el nombre no distingue, naranja | Lo definió el usuario. En octubre el nombre nunca eligió mal |
+| Varias filas del banco para un movimiento | Al final, las filas pendientes del mismo día y lado que sean `CONSIGNACION CORRESPONSAL` o tengan el mismo texto del banco se prueban en combinaciones de 2 o más. Si la suma es exactamente un movimiento libre de 0 a 3 días antes y es la única combinación posible, cada fila recibe ese comprobante, siempre en naranja. Si hay varias, quedan pendientes y la revisión muestra las combinaciones. Grupos de más de 15 filas no se prueban | Lo pidió ella. Medido en los cuatro conjuntos reales: 0 combinaciones coinciden por casualidad |
+| Varios movimientos para una fila del banco | Por último, a cada fila pendiente se le buscan 2 o más movimientos libres del mismo tercero (que aparezca en el texto del banco), de 0 a 3 días antes, que la sumen exactamente. Amarillo si suman todos los del tercero en la fecha del banco; naranja si es una parte o hay otras fechas. Si hay varias sumas posibles, queda pendiente con las opciones en la revisión | Lo pidió ella. Solo del mismo tercero, por decisión del usuario, aunque en diciembre ella sumó dos veces terceros distintos |
+| Varios comprobantes en una celda | Separados por un espacio, al leer lo que ella escribió y al escribir la copia | Así los escribe ella en diciembre |
+| Comprobante repetido | Si el comprobante elegido también está en otra fila del extracto (de ella o del script) con otro tercero, la fila segura pasa a azul (`00B0F0`). El naranja tiene prioridad | Pasa cuando un comprobante tiene varias líneas, una por persona; ella debe revisar que esté bien repartido |
+| Comprobantes anulados | Si el comprobante termina en `*`, el movimiento no entra a ningún cruce ni a los pendientes, y se pinta de rojo (`FF0000`) en la copia de movimientos. Si el mismo comprobante sin `*` aparece en otro movimiento, la fila que lo use queda en naranja | Lo pidió ella: un anulado no debe usarse para conciliar. El tono de rojo falta confirmarlo con ella |
+| Documento anulado con su `AJTF` | Antes del cruce, en todas las ejecuciones: si un tercero tiene un `AJTF` y un movimiento en la columna opuesta con el mismo monto exacto (cualquier fecha), ambos van en rojo y fuera del cruce. Los `AJTF` sobrantes del grupo también; un original sobrante sigue normal. Un `AJTF` sin pareja va en naranja y sigue en el cruce | Lo pidieron ella y el usuario. En diciembre, las 4 parejas del banco con `AJTF` incluyen la que ella pintó de rojo a mano |
 | Filas azules y naranjas en la copia | Se escribe el comprobante propuesto y la fila `A:G` se pinta | Lo definió el usuario: ella solo confirma o corrige. El color cambia si ella prefiere otro |
 | Asignación | Se ordenan todas las parejas por diferencia de monto y luego por parecido del nombre, y se asignan en ese orden | Así el resultado no depende del orden de las filas del extracto |
 | Lista de revisión | Archivo de Excel aparte, junto a la copia, no una hoja nueva | La copia solo cambia la hoja principal y los estilos, y su plantilla no acumula hojas en cada ejecución |
 | Filas ya conciliadas | No se sobrescriben y sus comprobantes salen de los candidatos | Ella acumula el mes en el mismo archivo; así no se propone dos veces el mismo |
 | Hoja de movimientos | Solo la primera; las demás no entran al proceso. `Secuencia` y `Detalle` son opcionales | Lo definió el usuario. El archivo de otro banco no trae esas dos columnas, que solo se muestran en la revisión |
 | Escritura de la copia | Edición directa: solo cambian la hoja principal y los estilos. Falta confirmarla en Excel | `openpyxl` quita los saldos calculados y la configuración de impresora, y reescribe la tabla dinámica |
-| Definición de “seguro” | El de monto más cercano sin empate con otro tercero | Medido en octubre: 0 inventadas; las seguras distintas a ella son las parejas intercambiadas conocidas y la fila 488 |
+| Definición de “seguro” | El de monto más cercano, sin empate con otro tercero o con el empate resuelto por el nombre, y con un comprobante que no está en otra fila con otro tercero | Medido en octubre: 0 inventadas; las seguras distintas a ella son las parejas intercambiadas conocidas y la fila 488 |
 | Evaluación | Además del mes completo, simular una exportación parcial con los primeros días de la primera hoja | En octubre casi todos tienen pareja; noviembre llega parcial. El script no debe inventar parejas |
 | Nombre de la salida | Si el archivo ya termina en `_conciliado` (aunque esté repetido), no se agrega otra vez; la revisión usa el mismo nombre base | Ella concilia a diario el archivo del día anterior |
 | Ubicación de columnas | Por encabezado, no por posición ni por nombre de hoja o archivo | Los nombres cambian de un mes a otro |
@@ -66,10 +74,10 @@ El usuario pidió avanzar sin esperar más respuestas. Estas decisiones salen de
 Una copia del extracto con:
 
 - **Coincidencia segura:** comprobante en `DOC CONCILIADO` y fila `A:G` en amarillo (`FFFF00`), igual que hace ella.
-- **Parecida:** empate de monto y fecha con otro tercero, resuelto por el nombre: comprobante propuesto y fila `A:G` en azul (`9BC2E6`), con sus candidatos en la lista de revisión.
-- **Caso dudoso:** empate que el nombre no resuelve: comprobante propuesto y fila `A:G` en naranja (`FFC000`), con sus candidatos en la lista de revisión.
+- **Comprobante repetido:** el comprobante elegido también está en otra fila del extracto con otro tercero: comprobante propuesto y fila `A:G` en azul (`00B0F0`), con sus candidatos y las otras filas en la lista de revisión.
+- **Caso dudoso:** empate que el nombre no resuelve, comprobante anulado en otro movimiento, `AJTF` sin pareja, fecha distinta sin certeza, o varias filas que suman un movimiento, o una suma de movimientos parcial o con otra fecha: comprobante propuesto y fila `A:G` en naranja (`FFC000`), con sus candidatos en la lista de revisión.
 - **Lista de revisión:** archivo aparte con los dudosos y sus candidatos (comprobante, fila de movimientos, monto, diferencia y cuál se recomienda), y los pendientes de ambos archivos, con su fila de origen.
-- **Copia marcada de movimientos:** `<movimientos>_conciliado.xlsx`. Cada movimiento usado se pinta del mismo color que su fila del extracto, en todas sus columnas con encabezado; no se escribe texto. Los sin pareja quedan sin color. Ella ya marca en amarillo los movimientos que concilia a mano. Falta que confirme si le sirve así.
+- **Copia marcada de movimientos:** `<movimientos>_conciliado.xlsx`. Cada movimiento usado se pinta del mismo color que su fila del extracto, en todas sus columnas con encabezado; no se escribe texto. Los sin pareja quedan sin color, los anulados (comprobante terminado en `*`, o `AJTF` con su pareja) van en rojo (`FF0000`) y un `AJTF` sin pareja, en naranja. Ella ya marca en amarillo los movimientos que concilia a mano. Falta que confirme si le sirve así.
 
 ## Criterio de éxito
 
@@ -89,7 +97,7 @@ No bloquean el desarrollo:
 - Si en los pares de filas intercambiadas da igual cuál comprobante use cada fila.
 - Fila 488 de octubre: usó un comprobante del lado contrario; el script propone otro que coincide en `DB`, monto y fecha.
 - Cómo distingue pagos con el mismo monto y fecha, o si da igual cuál comprobante use.
-- Si puede instalar Python en su equipo o necesita un ejecutable. Tampoco se conoce su sistema operativo.
+- Si puede instalar Python en su equipo o necesita un ejecutable. Usa Windows.
 
 ## Comandos
 
@@ -126,7 +134,7 @@ Para conciliar (comando principal):
 .venv/bin/python -m conciliacion RUTA_EXTRACTO RUTA_MOVIMIENTOS CARPETA_SALIDA
 ```
 
-Crea en la carpeta de salida `<extracto>_conciliado.xlsx` (amarillo: seguro; azul: elegido por el nombre; naranja: dudoso), `<movimientos>_conciliado.xlsx` (mismos colores) y `<extracto>_revision.xlsx` (azules y naranjas con sus candidatos, y pendientes). No sobrescribe archivos existentes y comprueba que los originales no cambien.
+Crea en la carpeta de salida `<extracto>_conciliado.xlsx` (amarillo: seguro; azul: comprobante repetido con otro tercero; naranja: dudoso), `<movimientos>_conciliado.xlsx` (mismos colores) y `<extracto>_revision.xlsx` (azules y naranjas con sus candidatos, y pendientes, con las combinaciones posibles cuando varias filas suman un movimiento o varios movimientos suman una fila). No sobrescribe archivos existentes y comprueba que los originales no cambien.
 
 Para conciliar con la ventana (la forma pensada para ella):
 
@@ -136,7 +144,7 @@ Para conciliar con la ventana (la forma pensada para ella):
 
 Guarda los resultados en `Conciliaciones/<fecha y hora>/`, junto al extracto elegido, para que cada ejecución quede aparte. En Linux requiere `sudo apt install python3-tk`; en Windows y macOS Tkinter viene con Python.
 
-Ejecutable: `.github/workflows/ejecutable.yml` genera en GitHub los de Windows y Mac al subir una etiqueta `v*`, y los publica en Releases. La versión está en `conciliacion/__init__.py` (`__version__`) y debe coincidir con la etiqueta. Instrucciones para ella en `docs/instrucciones-de-uso.md`. Para probar uno de Linux en local:
+Ejecutable: `.github/workflows/ejecutable.yml` genera en GitHub los de Windows y Mac al subir una etiqueta `v*`, y los publica en Releases. La versión está en `conciliacion/__init__.py` (`__version__`) y debe coincidir con la etiqueta, porque el programa compara ese número con la última etiqueta para saber si hay una versión nueva. La publicación incluye `Conciliacion-Windows.zip.sha256`, que la actualización necesita (`conciliacion/actualizacion.py`). Instrucciones para ella en `docs/instrucciones-de-uso.md`. Para probar uno de Linux en local:
 
 ```bash
 .venv/bin/python -m pip install -r requirements-ejecutable.txt
