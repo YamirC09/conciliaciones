@@ -8,6 +8,9 @@ se guardan en una carpeta nueva, junto al extracto, dentro de `Conciliaciones`,
 con la fecha y la hora en el nombre. Así cada ejecución queda aparte y nunca se
 sobrescribe un resultado anterior.
 
+Al abrir el ejecutable, busca en segundo plano si hay una versión nueva y le
+pregunta si quiere actualizar (ver `conciliacion.actualizacion`).
+
 La lógica que no depende de la ventana (carpeta sugerida, mensajes de error,
 resumen) está en funciones aparte para poder probarla sin abrir ventanas.
 """
@@ -17,11 +20,12 @@ import queue
 import subprocess
 import sys
 import threading
+import webbrowser
 import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from conciliacion import __version__
+from conciliacion import __version__, actualizacion
 from conciliacion.__main__ import SalidaExistente, conciliar
 from conciliacion.escritura import COLOR_DUDOSA, COLOR_REPETIDA, COLOR_SEGURA
 from conciliacion.lectura import ArchivoInvalido
@@ -113,6 +117,9 @@ class Ventana:
         self.raiz = raiz
         self.resultados = queue.Queue()
         self.carpeta_resultado = None
+        self.actualizaciones = queue.Queue()
+        self.ejecutable = None
+        self.publicada = None
 
         raiz.title(f"Conciliación bancaria {__version__}")
         raiz.minsize(560, 0)
@@ -151,6 +158,8 @@ class Ventana:
         self.boton_abrir = ttk.Button(
             marco, text="Abrir carpeta de resultados", command=self.abrir_resultados
         )
+
+        self.buscar_actualizacion()
 
     def elegir_archivo(self, variable, titulo):
         """Muestra el diálogo para elegir un archivo de Excel."""
@@ -237,6 +246,95 @@ class Ventana:
         """Abre la carpeta donde quedaron los resultados."""
         if self.carpeta_resultado:
             abrir_carpeta(self.carpeta_resultado)
+
+    # --- Actualización ---
+    #
+    # La consulta y la descarga corren en otro hilo para que la ventana no se
+    # congele. Los hilos dejan su resultado en `self.actualizaciones` y la
+    # ventana lo revisa cada ESPERA_MS, igual que al conciliar.
+
+    def buscar_actualizacion(self):
+        """Si es el ejecutable, busca en segundo plano una versión nueva."""
+        self.ejecutable = actualizacion.ejecutable_en_uso()
+        if self.ejecutable is None:
+            return
+        if actualizacion.se_puede_reemplazar():
+            actualizacion.limpiar_version_anterior(self.ejecutable)
+        threading.Thread(
+            target=lambda: self.actualizaciones.put(
+                ("version", actualizacion.buscar_actualizacion(__version__))
+            ),
+            daemon=True,
+        ).start()
+        self.raiz.after(ESPERA_MS, self.revisar_actualizacion)
+
+    def revisar_actualizacion(self):
+        """Atiende lo que dejaron los hilos de la actualización."""
+        try:
+            tipo, valor = self.actualizaciones.get_nowait()
+        except queue.Empty:
+            self.raiz.after(ESPERA_MS, self.revisar_actualizacion)
+            return
+        if tipo == "version" and valor is not None:
+            self.publicada = valor
+            self.ofrecer_actualizacion()
+        elif tipo == "listo":
+            self.reiniciar()
+        elif tipo == "error":
+            self.avisar_error_de_actualizacion(valor)
+
+    def ofrecer_actualizacion(self):
+        """Pregunta si quiere actualizar; nunca actualiza sin preguntar."""
+        from tkinter import messagebox
+
+        if self.boton_conciliar.instate(["disabled"]):
+            # Está conciliando: se le pregunta cuando termine.
+            self.raiz.after(1000, self.ofrecer_actualizacion)
+            return
+        pregunta = actualizacion.pregunta_de_actualizacion(self.publicada)
+        if not messagebox.askyesno("Versión nueva", pregunta):
+            return
+        if not actualizacion.se_puede_reemplazar():
+            webbrowser.open(self.publicada.pagina)
+            return
+        self.boton_conciliar.state(["disabled"])
+        self.estado.config(text="Descargando la versión nueva… no cierres el programa.")
+        threading.Thread(target=self.descargar_actualizacion, daemon=True).start()
+        self.raiz.after(ESPERA_MS, self.revisar_actualizacion)
+
+    def descargar_actualizacion(self):
+        """Descarga y reemplaza el ejecutable, fuera de la ventana."""
+        try:
+            actualizacion.actualizar(self.publicada, self.ejecutable)
+            self.actualizaciones.put(("listo", None))
+        except Exception as error:  # Cualquier falla deja el programa como estaba.
+            self.actualizaciones.put(("error", error))
+
+    def reiniciar(self):
+        """Abre la versión nueva y cierra esta."""
+        from tkinter import messagebox
+
+        try:
+            actualizacion.abrir_de_nuevo(self.ejecutable)
+        except OSError:
+            messagebox.showinfo(
+                "Programa actualizado",
+                "Se actualizó, pero no se pudo abrir solo. Ciérralo y ábrelo de nuevo.",
+            )
+        self.raiz.destroy()
+
+    def avisar_error_de_actualizacion(self, error):
+        """El programa sigue como estaba; ofrece descargarlo a mano."""
+        from tkinter import messagebox
+
+        self.boton_conciliar.state(["!disabled"])
+        self.estado.config(text="No se pudo actualizar. Puedes seguir usando esta versión.")
+        motivo = error if isinstance(error, actualizacion.ErrorDeActualizacion) else ""
+        if messagebox.askyesno(
+            "No se pudo actualizar",
+            f"{motivo}\n\n¿Abrir la página para descargar la versión nueva a mano?".strip(),
+        ):
+            webbrowser.open(self.publicada.pagina)
 
 
 def main():
