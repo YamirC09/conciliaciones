@@ -47,9 +47,9 @@ Si concilias un archivo que ya decía `_conciliado`, el nombre no se repite.
 
 | Color | Significa | Qué hacer |
 |---|---|---|
-| Amarillo | Coincide en lado, fecha y monto. También un pago que el banco reflejó hasta 3 días después, con el mismo valor y la misma persona, si es el único posible. También varios pagos de la misma persona en el día que suman la fila del banco: sus comprobantes quedan juntos, separados por un espacio | Nada, igual que cuando lo marcas tú |
+| Amarillo | Coincide en lado, fecha y monto. También un pago que el banco reflejó hasta 3 días antes o después que el sistema, con el mismo valor y la misma persona, si es el único posible. También varios pagos de la misma persona en el día que suman la fila del banco (con hasta $100 de diferencia): sus comprobantes quedan juntos, separados por un espacio | Nada, igual que cuando lo marcas tú |
 | Azul | El mismo comprobante quedó en otra fila con otra persona | Revisar que esté bien repartido |
-| Naranja | Había varios movimientos iguales y el nombre no permitió elegir, el comprobante aparece anulado en otro movimiento, es un `AJTF` sin su documento anulado, el banco lo reflejó días después y hay varias opciones o el nombre no coincide, varias filas del banco suman un solo movimiento (todas llevan el mismo comprobante), o solo algunos pagos de la persona, o de otros días, suman la fila | Confirmar o cambiar el comprobante escrito. En movimientos, revisar si el `AJTF` anula algo de otro mes |
+| Naranja | Había varios movimientos iguales y el nombre no permitió elegir, el comprobante aparece anulado en otro movimiento, es un `AJTF` sin su documento anulado, el banco y el sistema tienen fechas distintas y hay varias opciones o el nombre no coincide, el movimiento del mismo día era de otra persona y pasó a la fila de otro día cuyo nombre sí coincide, varias filas del banco suman un solo movimiento (todas llevan el mismo comprobante), o solo algunos pagos de la persona, o de otros días, suman la fila | Confirmar o cambiar el comprobante escrito. En movimientos, revisar si el `AJTF` anula algo de otro mes |
 | Rojo (solo en movimientos) | Documento anulado: el comprobante termina en `*`, o es un `AJTF` con el documento que anula (mismo proveedor, mismo valor y columna opuesta). No se usó para conciliar | Nada |
 | Sin color | No se encontró pareja | Conciliar a mano |
 

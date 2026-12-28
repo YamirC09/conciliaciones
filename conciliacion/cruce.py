@@ -8,23 +8,28 @@ con crédito), tiene la misma fecha y su monto difiere hasta $1.000. Si ninguno
 cumple, la fila queda pendiente: el script nunca inventa una pareja.
 
 Si una fila no tiene candidatos en su fecha, se buscan entre los movimientos
-que quedaron libres los de hasta 3 días calendario antes, con el monto exacto:
-el sistema registra el pago primero y el banco lo refleja después. Es segura
-solo si hay un único movimiento posible y el nombre del tercero aparece en el
-texto del banco; si no, queda dudosa.
+que quedaron libres los de hasta 3 días calendario antes o después, con el
+monto exacto: casi siempre el sistema registra el pago primero y el banco lo
+refleja después, pero también pasa al revés. Es segura solo si hay un único
+movimiento posible y el nombre del tercero aparece en el texto del banco; si
+no, queda dudosa.
 
 Al final, las filas que siguen pendientes y son del mismo día y lado, y además
 consignaciones por corresponsal o del mismo texto del banco (la misma persona),
-se prueban en combinaciones de 2 o más: si la suma es exactamente un movimiento
-libre de hasta 3 días antes, cada fila recibe ese comprobante. Siempre quedan
-dudosas. Si una combinación no es la única posible, no se propone nada.
+se prueban en combinaciones de 2 o más: si suman un movimiento libre de hasta 3
+días antes o después, cada fila recibe ese comprobante. Siempre quedan dudosas.
+Si una combinación no es la única posible, no se propone nada.
 
 Por último, a cada fila que sigue pendiente se le buscan varios movimientos
-libres del mismo tercero (que aparezca en el texto del banco) que la sumen
-exactamente, de la misma fecha o de hasta 3 días antes. Los comprobantes se
-escriben juntos, separados por un espacio, como lo hace ella. Es segura si
-suman todos los movimientos del tercero en la fecha del banco; si es solo una
-parte, o hay otras fechas, queda dudosa.
+libres del mismo tercero (que aparezca en el texto del banco) que la sumen, de
+la misma fecha o de hasta 3 días antes o después. Los comprobantes se escriben
+juntos, separados por un espacio, como lo hace ella. Es segura si suman todos
+los movimientos del tercero en la fecha del banco; si es solo una parte, o hay
+otras fechas, queda dudosa.
+
+En las dos reglas de sumas se aceptan hasta $100 de diferencia, porque al
+dividir un pago se pierden centavos por redondeo. Una suma exacta siempre tiene
+prioridad sobre una aproximada.
 
 Entre los candidatos se elige el de monto más cercano. Si hay empate en el
 monto, decide el nombre: se compara, de forma aproximada, el texto del banco con
@@ -57,6 +62,7 @@ sigue en el cruce, pero la fila que lo use queda dudosa.
 
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
@@ -70,7 +76,11 @@ LARGO_MINIMO_PALABRA = 3
 LARGO_MINIMO_ABREVIATURA = 4  # "INVERS" cuenta como "INVERSIONES".
 PARECIDO_MINIMO_PALABRA = 0.8  # Tolera una o dos letras distintas.
 PREFIJO_ANULACION = "AJTF"  # Documento con el que se anula otro.
-DIAS_FECHA_DISTINTA = 3  # El banco refleja el pago hasta 3 días después.
+# Hasta $100 de diferencia en una suma: cubre el redondeo al dividir un pago. Es
+# menor que la de una pareja, porque se prueban muchas combinaciones.
+TOLERANCIA_SUMA_CENTAVOS = 10_000
+# Días de diferencia aceptados entre el banco y el sistema, antes o después.
+DIAS_FECHA_DISTINTA = 3
 CONCEPTO_CORRESPONSAL = "CONSIGNACION CORRESPONSAL"
 FILAS_MAXIMAS_POR_SUMA = 15  # Con más filas, las combinaciones son demasiadas.
 SEPARADOR_COMPROBANTES = " "  # Así escribe ella varios comprobantes en una celda.
@@ -97,6 +107,9 @@ class Motivo(Enum):
     POSIBLE_ANULACION = "posible anulación sin pareja"
     FECHA_DISTINTA_VARIOS = "fecha distinta: hay varias opciones posibles"
     FECHA_DISTINTA_OTRO_TERCERO = "fecha distinta y el nombre del tercero no coincide"
+    NOMBRE_EN_OTRA_FECHA = (
+        "fecha distinta, pero el nombre coincide; la fila de la misma fecha es de otro tercero"
+    )
     SUMA_DE_FILAS = "el movimiento es la suma de varias filas del extracto"
     VARIAS_COMBINACIONES = "varias combinaciones de filas suman un movimiento"
     GRUPO_GRANDE = "demasiadas filas iguales el mismo día para buscar sumas"
@@ -232,11 +245,13 @@ def es_candidato(fila, movimiento):
 
 
 def es_candidato_con_otra_fecha(fila, movimiento):
-    """Indica si el movimiento es de 1 a 3 días antes que la fila, con el monto exacto.
+    """Indica si el movimiento es de 1 a 3 días antes o después que la fila,
+    con el monto exacto.
 
-    Nunca se acepta un movimiento posterior a la fecha del banco.
+    Casi siempre el sistema registra primero y el banco refleja después, pero
+    también pasa al revés: el banco lo registra un día antes que el sistema.
     """
-    dias = (fila.fecha - movimiento.fecha).days
+    dias = abs((fila.fecha - movimiento.fecha).days)
     return (
         diferencia_de_monto(fila, movimiento) == 0
         and 1 <= dias <= DIAS_FECHA_DISTINTA
@@ -433,11 +448,56 @@ def clasificar_con_otra_fecha(fila, elegido, candidatos, filas_que_lo_comparten)
     return Estado.SEGURA, ()
 
 
-def proponer_con_otra_fecha(propuestas, libres, filas_por_numero, revisar):
+def reservar_por_nombre(candidatos_por_fila, filas_por_numero, disponibles):
+    """Quita a las filas de la misma fecha los movimientos cuyo nombre no coincide,
+    si otra fila pendiente de otra fecha sí coincide.
+
+    Un movimiento se reserva cuando ninguna fila de su misma fecha comparte una
+    palabra con su tercero y alguna fila sin candidatos en su fecha, de 1 a 3
+    días antes o después y con el monto exacto, sí la comparte. El banco corta
+    los nombres, así que basta una palabra o una abreviatura.
+
+    Devuelve los candidatos sin los movimientos reservados y los números de
+    fila de esos movimientos, para que la búsqueda con otra fecha los proponga.
+    """
+    sin_candidatos = [
+        filas_por_numero[numero]
+        for numero, candidatos in candidatos_por_fila.items()
+        if not candidatos
+    ]
+    reservados = set()
+    for movimiento in disponibles:
+        del_dia = [
+            numero
+            for numero, candidatos in candidatos_por_fila.items()
+            if movimiento in candidatos
+        ]
+        if not del_dia or any(
+            similitud_de_nombre(filas_por_numero[numero], movimiento) > 0
+            for numero in del_dia
+        ):
+            continue
+        if any(
+            es_candidato_con_otra_fecha(fila, movimiento)
+            and similitud_de_nombre(fila, movimiento) > 0
+            for fila in sin_candidatos
+        ):
+            reservados.add(movimiento.fila)
+    sin_reservados = {
+        numero: tuple(m for m in candidatos if m.fila not in reservados)
+        for numero, candidatos in candidatos_por_fila.items()
+    }
+    return sin_reservados, reservados
+
+
+def proponer_con_otra_fecha(
+    propuestas, libres, filas_por_numero, revisar, reservados=frozenset()
+):
     """Busca pareja con otra fecha a las filas sin candidatos en su fecha.
 
     Solo usa movimientos que quedaron libres, así una coincidencia en la misma
-    fecha siempre tiene prioridad. `revisar` aplica la revisión por anulación.
+    fecha tiene prioridad, salvo los `reservados` por nombre, que quedan en
+    revisión. `revisar` aplica la revisión por anulación.
     Devuelve las propuestas actualizadas y los movimientos asignados.
     """
     candidatos_por_fila = {}
@@ -467,12 +527,12 @@ def proponer_con_otra_fecha(propuestas, libres, filas_por_numero, revisar):
                 motivos=(Motivo.CANDIDATOS_YA_USADOS,),
             )
             continue
-        estado, motivos = revisar(
-            *clasificar_con_otra_fecha(
-                fila, elegido, candidatos, filas_por_movimiento[elegido.fila]
-            ),
-            elegido,
+        estado, motivos = clasificar_con_otra_fecha(
+            fila, elegido, candidatos, filas_por_movimiento[elegido.fila]
         )
+        if elegido.fila in reservados:
+            estado, motivos = Estado.DUDOSA, (Motivo.NOMBRE_EN_OTRA_FECHA, *motivos)
+        estado, motivos = revisar(estado, motivos, elegido)
         nuevas[numero] = Propuesta(fila, estado, elegido, candidatos, motivos)
     return [nuevas.get(p.fila.fila, p) for p in propuestas], asignados
 
@@ -491,25 +551,60 @@ def grupo_de_suma(fila):
     return fila.fecha, datos[0], texto_del_banco(fila)
 
 
-def sumas_posibles(filas, libres):
-    """Busca las combinaciones de 2 o más filas cuya suma es un movimiento libre.
+def en_ventana_de_dias(fila, movimiento):
+    """Indica si el movimiento es de la misma fecha o de hasta 3 días de diferencia."""
+    return abs((fila.fecha - movimiento.fecha).days) <= DIAS_FECHA_DISTINTA
 
-    El movimiento debe estar en el mismo lado, con el monto exacto y una fecha
-    igual o de hasta 3 días antes. Devuelve parejas (filas, movimiento).
+
+def diferencia_de_suma(filas, movimientos):
+    """Devuelve la diferencia en centavos entre lo que suman filas y movimientos."""
+    lado = lado_y_monto(filas[0])[0]
+    return abs(
+        sum(getattr(f, lado) for f in filas) - sum(getattr(m, lado) for m in movimientos)
+    )
+
+
+def preferir_sumas_exactas(sumas):
+    """Descarta las sumas aproximadas que compiten con una exacta.
+
+    Compiten si comparten una fila o un movimiento. Cada suma empieza por sus
+    filas y sus movimientos. Así la tolerancia nunca le quita a una fila la
+    suma exacta que ya tenía.
+    """
+    exactas = [s for s in sumas if diferencia_de_suma(s[0], s[1]) == 0]
+    filas_exactas = {f.fila for s in exactas for f in s[0]}
+    movimientos_exactos = {m.fila for s in exactas for m in s[1]}
+    return [
+        s
+        for s in sumas
+        if diferencia_de_suma(s[0], s[1]) == 0
+        or (
+            filas_exactas.isdisjoint(f.fila for f in s[0])
+            and movimientos_exactos.isdisjoint(m.fila for m in s[1])
+        )
+    ]
+
+
+def sumas_posibles(filas, libres):
+    """Busca las combinaciones de 2 o más filas que suman un movimiento libre.
+
+    El movimiento debe estar en el mismo lado, con hasta $100 de diferencia y
+    hasta 3 días antes o después. Devuelve parejas (filas, movimiento).
     """
     lado = lado_y_monto(filas[0])[0]
-    por_monto = defaultdict(list)
-    for movimiento in libres:
-        dias = (filas[0].fecha - movimiento.fecha).days
-        monto = getattr(movimiento, lado)
-        if monto and 0 <= dias <= DIAS_FECHA_DISTINTA:
-            por_monto[monto].append(movimiento)
-    return [
-        (combinacion, (movimiento,))
-        for cantidad in range(2, len(filas) + 1)
-        for combinacion in combinations(filas, cantidad)
-        for movimiento in por_monto.get(sum(getattr(f, lado) for f in combinacion), ())
-    ]
+    candidatos = sorted(
+        (m for m in libres if getattr(m, lado) and en_ventana_de_dias(filas[0], m)),
+        key=lambda m: getattr(m, lado),
+    )
+    montos = [getattr(m, lado) for m in candidatos]
+    sumas = []
+    for cantidad in range(2, len(filas) + 1):
+        for combinacion in combinations(filas, cantidad):
+            total = sum(getattr(f, lado) for f in combinacion)
+            desde = bisect_left(montos, total - TOLERANCIA_SUMA_CENTAVOS)
+            hasta = bisect_right(montos, total + TOLERANCIA_SUMA_CENTAVOS)
+            sumas += [(combinacion, (m,)) for m in candidatos[desde:hasta]]
+    return sumas
 
 
 def proponer_sumas_de_filas(propuestas, libres, revisar):
@@ -539,6 +634,7 @@ def proponer_sumas_de_filas(propuestas, libres, revisar):
                 )
             continue
         sumas += sumas_posibles([p.fila for p in grupo], libres)
+    sumas = preferir_sumas_exactas(sumas)
 
     usos_movimiento = Counter(movimiento.fila for _, (movimiento,) in sumas)
     usos_fila = Counter(fila.fila for filas, _ in sumas for fila in filas)
@@ -585,18 +681,18 @@ def sumas_de_movimientos(fila, libres):
     """Busca grupos de 2 o más movimientos del mismo tercero que suman la fila.
 
     Primero prueba todos los del tercero en la fecha del banco; si no suman,
-    prueba combinaciones de sus movimientos de hasta 3 días antes. Devuelve
-    tuplas (movimientos, son todos los de la fecha) y si algún tercero tenía
-    demasiados movimientos para probar combinaciones.
+    prueba combinaciones de sus movimientos de hasta 3 días antes o después. Si
+    todos los de la fecha suman con diferencia, solo les gana una combinación
+    exacta. Devuelve tuplas ((fila,), movimientos, son todos los de la fecha) y
+    si algún tercero tenía demasiados movimientos para probar combinaciones.
     """
-    lado, monto = lado_y_monto(fila)
+    lado, _ = lado_y_monto(fila)
     del_tercero = defaultdict(list)
     for movimiento in libres:
-        dias = (fila.fecha - movimiento.fecha).days
         if (
             getattr(movimiento, lado)
             and not getattr(movimiento, "credito" if lado == "debito" else "debito")
-            and 0 <= dias <= DIAS_FECHA_DISTINTA
+            and en_ventana_de_dias(fila, movimiento)
             and similitud_de_nombre(fila, movimiento) > 0
         ):
             del_tercero[nombre_del_tercero(movimiento)].append(movimiento)
@@ -606,18 +702,23 @@ def sumas_de_movimientos(fila, libres):
     for movimientos in del_tercero.values():
         if len(movimientos) < 2:
             continue
-        de_la_fecha = [m for m in movimientos if m.fecha == fila.fecha]
-        if len(de_la_fecha) >= 2 and sum(getattr(m, lado) for m in de_la_fecha) == monto:
-            sumas.append((tuple(de_la_fecha), True))
-            continue
+        de_la_fecha = tuple(m for m in movimientos if m.fecha == fila.fecha)
+        tolerancia = TOLERANCIA_SUMA_CENTAVOS
+        if len(de_la_fecha) >= 2:
+            diferencia = diferencia_de_suma((fila,), de_la_fecha)
+            if diferencia <= TOLERANCIA_SUMA_CENTAVOS:
+                sumas.append(((fila,), de_la_fecha, True))
+                if diferencia == 0:
+                    continue
+                tolerancia = 0
         if len(movimientos) > FILAS_MAXIMAS_POR_SUMA:
             demasiados = True
             continue
         sumas += [
-            (combinacion, False)
+            ((fila,), combinacion, False)
             for cantidad in range(2, len(movimientos) + 1)
             for combinacion in combinations(movimientos, cantidad)
-            if sum(getattr(m, lado) for m in combinacion) == monto
+            if diferencia_de_suma((fila,), combinacion) <= tolerancia
         ]
     return sumas, demasiados
 
@@ -629,31 +730,29 @@ def proponer_sumas_de_movimientos(propuestas, libres, revisar):
     sirven para otra fila; si no, la fila queda pendiente con las sumas
     posibles. Devuelve las propuestas actualizadas y los movimientos usados.
     """
-    opciones = {}
+    encontradas = []
     nuevas = {}
     for propuesta in propuestas:
         if propuesta.estado is not Estado.PENDIENTE or lado_y_monto(propuesta.fila) is None:
             continue
         sumas, demasiados = sumas_de_movimientos(propuesta.fila, libres)
-        if sumas:
-            opciones[propuesta.fila.fila] = (propuesta.fila, sumas)
-        elif demasiados:
+        encontradas += sumas
+        if demasiados and not sumas:
             nuevas[propuesta.fila.fila] = replace(
                 propuesta, motivos=(*propuesta.motivos, Motivo.GRUPO_GRANDE)
             )
 
-    usos = Counter(
-        movimiento.fila
-        for _, sumas in opciones.values()
-        for movimientos, _ in sumas
-        for movimiento in movimientos
-    )
+    encontradas = preferir_sumas_exactas(encontradas)
+    opciones = defaultdict(list)
+    for suma in encontradas:
+        opciones[suma[0][0].fila].append(suma)
+    usos = Counter(m.fila for _, movimientos, _ in encontradas for m in movimientos)
     usados = set()
-    for numero, (fila, sumas) in opciones.items():
-        (movimientos, completa), *otras = sumas
+    for numero, sumas in opciones.items():
+        ((fila,), movimientos, completa), *otras = sumas
         if otras or any(usos[m.fila] > 1 for m in movimientos):
             nuevas[numero] = combinaciones_sin_propuesta(
-                fila, [((numero,), movs) for movs, _ in sumas]
+                fila, [((numero,), movs) for _, movs, _ in sumas]
             )
             continue
         if completa:
@@ -735,6 +834,9 @@ def cruzar(filas_extracto, movimientos):
         fila.fila: tuple(m for m in disponibles if es_candidato(fila, m))
         for fila in sin_conciliar
     }
+    candidatos_por_fila, reservados = reservar_por_nombre(
+        candidatos_por_fila, filas_por_numero, disponibles
+    )
     filas_por_movimiento = defaultdict(list)
     for numero, candidatos in candidatos_por_fila.items():
         for movimiento in candidatos:
@@ -776,6 +878,7 @@ def cruzar(filas_extracto, movimientos):
         [m for m in disponibles if m.fila not in usados],
         filas_por_numero,
         revisar,
+        reservados,
     )
     usados |= {movimiento.fila for movimiento in con_otra_fecha.values()}
     propuestas, sumados = proponer_sumas_de_filas(

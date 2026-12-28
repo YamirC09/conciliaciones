@@ -114,9 +114,9 @@ def test_fila_con_diferencia_no_le_quita_el_movimiento_a_una_exacta():
     assert por_fila[2].motivos == (Motivo.CANDIDATOS_YA_USADOS,)
 
 
-def test_movimiento_posterior_al_banco_queda_pendiente():
-    # Un movimiento anterior sí puede servir (ver C1, más abajo).
-    propuesta = unica([fila()], [movimiento(fecha=FECHA + timedelta(days=1))])
+def test_movimiento_mas_de_3_dias_despues_del_banco_queda_pendiente():
+    # Hasta 3 días antes o después sí puede servir (ver C1, más abajo).
+    propuesta = unica([fila()], [movimiento(fecha=FECHA + timedelta(days=4))])
     assert propuesta.estado is Estado.PENDIENTE
     assert propuesta.movimiento is None
 
@@ -515,17 +515,23 @@ def test_ajtf_sin_tercero_no_forma_pareja():
     assert filas_de(resultado.ajtf_sin_pareja) == [2]
 
 
-# C1. El banco refleja el pago hasta 3 días calendario después de que el
-# sistema lo registra. Con fecha distinta, el monto debe ser exacto.
+# C1. El banco y el sistema pueden registrar el mismo pago con hasta 3 días
+# calendario de diferencia, en cualquier orden. Con fecha distinta, el monto
+# debe ser exacto.
 
 
 def dias_antes(dias):
-    """Fecha del sistema contable `dias` antes de la fecha del banco."""
+    """Fecha del sistema contable `dias` antes de la fecha del banco.
+
+    Con `dias` negativo, la fecha del sistema es posterior a la del banco.
+    """
     return FECHA - timedelta(days=dias)
 
 
-@pytest.mark.parametrize("dias", [1, 2, 3])
-def test_movimiento_hasta_3_dias_antes_del_mismo_tercero_es_seguro(dias):
+# Negativo: el banco registró el pago antes que el sistema (pasa en noviembre
+# y diciembre, siempre con 1 día).
+@pytest.mark.parametrize("dias", [1, 2, 3, -1, -2, -3])
+def test_movimiento_hasta_3_dias_antes_o_despues_del_mismo_tercero_es_seguro(dias):
     propuesta = unica(
         [fila(detalle="JUAN PEREZ")],
         [movimiento(fecha=dias_antes(dias), tercero="JUAN PEREZ")],
@@ -534,7 +540,7 @@ def test_movimiento_hasta_3_dias_antes_del_mismo_tercero_es_seguro(dias):
     assert propuesta.motivos == ()
 
 
-@pytest.mark.parametrize("dias", [4, -1])  # Más de 3 días antes, o después del banco.
+@pytest.mark.parametrize("dias", [4, -4])  # Más de 3 días antes o después del banco.
 def test_fuera_de_la_ventana_de_dias_queda_pendiente(dias):
     propuesta = unica(
         [fila(detalle="JUAN PEREZ")],
@@ -610,6 +616,86 @@ def test_dos_filas_que_compiten_por_un_movimiento_de_otra_fecha_no_quedan_segura
     assert propuestas[3].motivos == (Motivo.CANDIDATOS_YA_USADOS,)
 
 
+# El nombre manda sobre la fecha: si el movimiento de la misma fecha no
+# comparte ninguna palabra con la fila, pero sí con otra fila pendiente de 1 a
+# 3 días antes o después, con el mismo monto exacto, se lo lleva esa otra fila.
+# Queda en naranja, porque la fecha no coincide y hay otra fila que podía usarlo.
+def test_el_movimiento_va_a_la_fila_de_otra_fecha_cuyo_nombre_coincide():
+    resultado = cruzar(
+        [
+            fila(2, detalle="ALMACEN CENTRAL"),
+            fila(3, fecha=FECHA + timedelta(days=1), detalle="SERV TRANSP"),
+        ],
+        [movimiento(4, tercero="TRANSPORTES RIO SAS")],
+    )
+    propuestas = {p.fila.fila: p for p in resultado.propuestas}
+    assert propuestas[3].movimiento.fila == 4
+    assert propuestas[3].estado is Estado.DUDOSA
+    assert propuestas[3].motivos == (Motivo.NOMBRE_EN_OTRA_FECHA,)
+    assert propuestas[2].movimiento is None
+    assert propuestas[2].estado is Estado.PENDIENTE
+
+
+def test_sin_nombre_que_coincida_en_otra_fecha_la_misma_fecha_conserva_el_movimiento():
+    resultado = cruzar(
+        [
+            fila(2, detalle="ALMACEN CENTRAL"),
+            fila(3, fecha=FECHA + timedelta(days=1), detalle="FERRETERIA NORTE"),
+        ],
+        [movimiento(4, tercero="TRANSPORTES RIO SAS")],
+    )
+    propuestas = {p.fila.fila: p for p in resultado.propuestas}
+    assert propuestas[2].movimiento.fila == 4
+    assert propuestas[2].estado is Estado.SEGURA
+    assert propuestas[3].estado is Estado.PENDIENTE
+
+
+def test_la_fila_de_otra_fecha_necesita_el_monto_exacto_para_llevarse_el_movimiento():
+    resultado = cruzar(
+        [
+            fila(2, credito=100000, detalle="ALMACEN CENTRAL"),
+            fila(3, credito=100100, fecha=FECHA + timedelta(days=1), detalle="SERV TRANSP"),
+        ],
+        [movimiento(4, credito=100000, tercero="TRANSPORTES RIO SAS")],
+    )
+    propuestas = {p.fila.fila: p for p in resultado.propuestas}
+    assert propuestas[2].movimiento.fila == 4
+    assert propuestas[3].estado is Estado.PENDIENTE
+
+
+@pytest.mark.parametrize("dias", [4, -4])
+def test_la_fila_de_otra_fecha_debe_estar_dentro_de_3_dias(dias):
+    resultado = cruzar(
+        [
+            fila(2, detalle="ALMACEN CENTRAL"),
+            fila(3, fecha=FECHA + timedelta(days=dias), detalle="SERV TRANSP"),
+        ],
+        [movimiento(4, tercero="TRANSPORTES RIO SAS")],
+    )
+    propuestas = {p.fila.fila: p for p in resultado.propuestas}
+    assert propuestas[2].movimiento.fila == 4
+    assert propuestas[2].estado is Estado.SEGURA
+
+
+def test_una_fila_de_otra_fecha_con_candidatos_en_su_fecha_no_se_lleva_el_movimiento():
+    otro_dia = FECHA + timedelta(days=1)
+    resultado = cruzar(
+        [
+            fila(2, detalle="ALMACEN CENTRAL"),
+            fila(3, fecha=otro_dia, detalle="SERV TRANSP"),
+        ],
+        [
+            movimiento(4, tercero="TRANSPORTES RIO SAS"),
+            movimiento(5, fecha=otro_dia, tercero="TRANSPORTES RIO SAS"),
+        ],
+    )
+    propuestas = {p.fila.fila: p for p in resultado.propuestas}
+    assert propuestas[2].movimiento.fila == 4
+    assert propuestas[3].movimiento.fila == 5
+    assert propuestas[2].estado is Estado.SEGURA
+    assert propuestas[3].estado is Estado.SEGURA
+
+
 def test_con_otra_fecha_tambien_aplica_la_revision_por_anulacion():
     propuesta = unica(
         [fila(detalle="JUAN PEREZ")],
@@ -625,6 +711,7 @@ def test_con_otra_fecha_tambien_aplica_la_revision_por_anulacion():
 
 CORRESPONSAL = "CONSIGNACION CORRESPONSAL"
 MILLON = 100_000_000  # $1.000.000 en centavos: lejos de la tolerancia de $1.000.
+CIEN_PESOS = 10_000  # Diferencia máxima de una suma, en centavos.
 
 
 def consignacion(numero, pesos_en_millones, fecha=FECHA, concepto=CORRESPONSAL, detalle=""):
@@ -694,12 +781,13 @@ def test_filas_que_no_forman_grupo_no_se_suman(filas):
 @pytest.mark.parametrize(
     "cambios",
     [
-        {"pesos": 3, "centavos": 1},  # La suma no es exacta.
+        {"pesos": 3, "centavos": CIEN_PESOS + 1},  # Más de $100 de diferencia.
+        {"pesos": 3, "centavos": -CIEN_PESOS - 1},
         {"pesos": 3, "dias": 4},  # Más de 3 días antes.
-        {"pesos": 3, "dias": -1},  # Después del banco.
+        {"pesos": 3, "dias": -4},  # Más de 3 días después.
     ],
 )
-def test_la_suma_exige_monto_exacto_y_la_ventana_de_dias(cambios):
+def test_la_suma_fuera_de_la_tolerancia_o_de_los_dias_queda_pendiente(cambios):
     pago = movimiento(
         9,
         credito=cambios["pesos"] * MILLON + cambios.get("centavos", 0),
@@ -707,6 +795,39 @@ def test_la_suma_exige_monto_exacto_y_la_ventana_de_dias(cambios):
     )
     resultado = cruzar([consignacion(2, 1), consignacion(3, 2)], [pago])
     assert all(p.estado is Estado.PENDIENTE for p in resultado.propuestas)
+
+
+@pytest.mark.parametrize("diferencia", [1, -1, CIEN_PESOS, -CIEN_PESOS])
+def test_la_suma_de_filas_acepta_hasta_100_pesos_de_diferencia(diferencia):
+    pago = movimiento(9, credito=3 * MILLON + diferencia)
+    propuestas = por_fila(cruzar([consignacion(2, 1), consignacion(3, 2)], [pago]))
+    for numero in (2, 3):
+        assert propuestas[numero].estado is Estado.DUDOSA
+        assert propuestas[numero].movimiento.fila == 9
+
+
+@pytest.mark.parametrize("dias", [-1, -2, -3])
+def test_la_suma_de_filas_acepta_un_movimiento_de_hasta_3_dias_despues(dias):
+    propuestas = por_fila(
+        cruzar([consignacion(2, 1), consignacion(3, 2)], [pago_del_sistema(9, 3, fecha=dias_antes(dias))])
+    )
+    assert propuestas[2].estado is propuestas[3].estado is Estado.DUDOSA
+
+
+def test_un_movimiento_antes_y_otro_despues_con_la_misma_suma_no_se_proponen():
+    movimientos = [pago_del_sistema(8, 3, fecha=dias_antes(1)), pago_del_sistema(9, 3, fecha=dias_antes(-1))]
+    resultado = cruzar([consignacion(2, 1), consignacion(3, 2)], movimientos)
+    for propuesta in resultado.propuestas:
+        assert propuesta.estado is Estado.PENDIENTE
+        assert propuesta.motivos == (Motivo.VARIAS_COMBINACIONES,)
+
+
+def test_la_suma_exacta_de_filas_tiene_prioridad_sobre_una_aproximada():
+    # 1 + 2 = 3 exacto con el movimiento 9; con el 8 falta un centavo.
+    movimientos = [movimiento(8, credito=3 * MILLON + 1), pago_del_sistema(9, 3)]
+    resultado = cruzar([consignacion(2, 1), consignacion(3, 2)], movimientos)
+    assert {p.movimiento.fila for p in resultado.propuestas} == {9}
+    assert filas_de(resultado.movimientos_sin_pareja) == [8]
 
 
 def test_movimiento_de_la_misma_fecha_tambien_sirve():
@@ -819,11 +940,12 @@ def test_suma_con_movimientos_de_otra_fecha_queda_en_revision():
         [pago_del_tercero(4, 1), pago_del_tercero(5, 2, tercero="MARIA GOMEZ")],
         # El tercero no aparece en el texto del banco.
         [pago_del_tercero(4, 1, tercero="MARIA GOMEZ"), pago_del_tercero(5, 2, tercero="MARIA GOMEZ")],
-        # La suma no es exacta por un centavo.
-        [pago_del_tercero(4, 1), movimiento(5, credito=2 * MILLON + 1, tercero="JUAN PEREZ")],
-        # Uno es de 4 días antes, o posterior al banco.
+        # La suma difiere en más de $100.
+        [pago_del_tercero(4, 1), movimiento(5, credito=2 * MILLON + CIEN_PESOS + 1, tercero="JUAN PEREZ")],
+        [pago_del_tercero(4, 1), movimiento(5, credito=2 * MILLON - CIEN_PESOS - 1, tercero="JUAN PEREZ")],
+        # Uno es de 4 días antes o después.
         [pago_del_tercero(4, 1), pago_del_tercero(5, 2, fecha=dias_antes(4))],
-        [pago_del_tercero(4, 1), pago_del_tercero(5, 2, fecha=FECHA + timedelta(days=1))],
+        [pago_del_tercero(4, 1), pago_del_tercero(5, 2, fecha=dias_antes(-4))],
         # Lado contrario.
         [pago_del_tercero(4, 1), movimiento(5, debito=2 * MILLON, credito=0, tercero="JUAN PEREZ")],
     ],
@@ -831,6 +953,65 @@ def test_suma_con_movimientos_de_otra_fecha_queda_en_revision():
 def test_movimientos_que_no_cumplen_no_se_suman(movimientos):
     propuesta = unica([pago_del_banco()], movimientos)
     assert propuesta.estado is Estado.PENDIENTE
+
+
+@pytest.mark.parametrize("diferencia", [1, -1, CIEN_PESOS, -CIEN_PESOS])
+def test_suma_de_todos_los_del_dia_con_hasta_100_pesos_de_diferencia_es_segura(diferencia):
+    # Al dividir un pago en dos, el sistema puede perder un centavo por redondeo.
+    propuesta = unica(
+        [pago_del_banco()],
+        [pago_del_tercero(4, 1), movimiento(5, credito=2 * MILLON + diferencia, tercero="JUAN PEREZ")],
+    )
+    assert propuesta.estado is Estado.SEGURA
+    assert filas_de(propuesta.movimientos_usados) == [4, 5]
+
+
+def test_suma_parcial_con_diferencia_queda_en_revision():
+    propuesta = unica(
+        [pago_del_banco()],
+        [
+            pago_del_tercero(4, 1),
+            movimiento(5, credito=2 * MILLON - 1, tercero="JUAN PEREZ"),
+            pago_del_tercero(6, 4),
+        ],
+    )
+    assert propuesta.estado is Estado.DUDOSA
+    assert propuesta.motivos == (Motivo.SUMA_PARCIAL,)
+    assert filas_de(propuesta.movimientos_usados) == [4, 5]
+
+
+@pytest.mark.parametrize("dias", [-1, -2, -3])
+def test_suma_con_un_movimiento_de_hasta_3_dias_despues_queda_en_revision(dias):
+    propuesta = unica(
+        [pago_del_banco()],
+        [pago_del_tercero(4, 1), pago_del_tercero(5, 2, fecha=dias_antes(dias))],
+    )
+    assert propuesta.estado is Estado.DUDOSA
+    assert propuesta.motivos == (Motivo.SUMA_OTRA_FECHA,)
+
+
+def test_la_suma_exacta_de_movimientos_tiene_prioridad_sobre_una_aproximada():
+    # 4 + 5 es exacta; 4 + 6 difiere en un centavo.
+    propuesta = unica(
+        [pago_del_banco()],
+        [
+            pago_del_tercero(4, 1),
+            pago_del_tercero(5, 2),
+            movimiento(6, credito=2 * MILLON + 1, tercero="JUAN PEREZ"),
+        ],
+    )
+    assert propuesta.estado is Estado.DUDOSA
+    assert filas_de(propuesta.movimientos_usados) == [4, 5]
+
+
+def test_una_suma_aproximada_no_le_quita_la_suya_exacta_a_otra_fila():
+    # Los mismos movimientos suman exacto la fila 2 y con un centavo menos la 3.
+    otra = fila(3, credito=3 * MILLON + 1, detalle="JUAN PEREZ")
+    propuestas = por_fila(
+        cruzar([pago_del_banco(2), otra], [pago_del_tercero(4, 1), pago_del_tercero(5, 2)])
+    )
+    assert propuestas[2].estado is Estado.SEGURA
+    assert propuestas[3].estado is Estado.PENDIENTE
 
 
 def test_varias_sumas_posibles_no_se_proponen_y_se_muestran():

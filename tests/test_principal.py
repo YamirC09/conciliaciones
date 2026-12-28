@@ -307,19 +307,19 @@ def test_consignaciones_que_suman_un_movimiento(tmp_path):
 
     - Filas 2 y 3 (día 13): suman exacto el movimiento 2: mismo comprobante
       en las dos, en naranja.
-    - Filas 4 a 7 (día 14): 100 + 200 y 150 + 150 mil suman el movimiento 3:
+    - Filas 4 a 7 (día 20): 100 + 200 y 150 + 150 mil suman el movimiento 3:
       no se propone nada y la revisión muestra las dos combinaciones.
     """
     extracto = Workbook()
     hoja = extracto.active
     hoja.append(ENCABEZADOS_EXTRACTO)
-    for fecha, monto in [(13, 100_000), (13, 200_000), (14, 100_000), (14, 200_000), (14, 150_000), (14, 150_000)]:
+    for fecha, monto in [(13, 100_000), (13, 200_000), (20, 100_000), (20, 200_000), (20, 150_000), (20, 150_000)]:
         hoja.append([20261000 + fecha, "CONSIGNACION CORRESPONSAL", None, None, None, monto])
     movimientos = Workbook()
     hoja = movimientos.active
     hoja.append(ENCABEZADOS_MOVIMIENTOS)
     hoja.append(["EGRES01", 1, "10-10-2026", 1, "EMPRESA UNO", "PAGO", "", None, 300_000])
-    hoja.append(["EGRES02", 1, "14-10-2026", 2, "EMPRESA DOS", "PAGO", "", None, 300_000])
+    hoja.append(["EGRES02", 1, "20-10-2026", 2, "EMPRESA DOS", "PAGO", "", None, 300_000])
     ruta_extracto = tmp_path / "extracto.xlsx"
     ruta_movimientos = tmp_path / "movimientos.xlsx"
     extracto.save(ruta_extracto)
